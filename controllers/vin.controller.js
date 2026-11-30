@@ -1,6 +1,7 @@
 const axios = require("axios");
 const { parseGVWR } = require("../utils/vehicleWeight");
 const CarIntake = require("../models/CarIntake.model");
+const { decodeVin } = require("../utils/vinDecode");
 // Normalize DriveType strings to allowed enum values: ["2WD","4WD","AWD","FWD"]
 const normalizeDriveType = (input) => {
   if (input === undefined || input === null) return undefined;
@@ -241,6 +242,29 @@ const getVinDetails = async (req, res) => {
   }
 };
 
+// @desc    Decode a VIN only: same NHTSA lookup and checks as getVinDetails,
+//          but no Car Intake draft is created or changed.
+// @route   GET /api/vin/decode/:vinNumber
+// @access  Private
+const decodeVinOnly = async (req, res) => {
+  try {
+    const result = await decodeVin(req.params.vinNumber);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, details: result.details });
+    }
+    return res.json({
+      success: true,
+      vinNumber: result.vin,
+      vehicle: result.vehicle,
+      warning: result.warning,
+    });
+  } catch (error) {
+    console.error("VIN decode error:", error.message);
+    return res.status(500).json({ error: "Failed to decode the VIN" });
+  }
+};
+
 module.exports = {
   getVinDetails,
+  decodeVinOnly,
 };

@@ -13,7 +13,11 @@ const toTagDTO = (tag) => ({
   digits: tag.digits,
   isUsed: tag.isUsed,
   inventoryId: tag.inventoryId,
-  createdAt: tag.createdAt,
+  // The date the tag was generated. A tag saved without createdAt (older
+  // data) falls back to the time stored in its id, so the date always shows.
+  createdAt:
+    tag.createdAt ||
+    (tag._id && typeof tag._id.getTimestamp === "function" ? tag._id.getTimestamp() : undefined),
   updatedAt: tag.updatedAt,
 });
 

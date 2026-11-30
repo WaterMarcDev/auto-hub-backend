@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const JunkCar = require("../models/JunkCar.model");
 const CarIntake = require("../models/CarIntake.model");  // by shiva
 const User = require("../models/User.model");
+const { decodeVin } = require("../utils/vinDecode");
 const {
     LEAD_CAPTURE_UPDATE_WINDOW_MS,
     LeadValidationError,
@@ -278,19 +279,49 @@ exports.saveJunkCarLead = async (req, res) => {
         if (!leadId) {
             const fromCrm = req.body?.source?.toString().trim().toLowerCase() === "offline";
             // The CRM "Add Junk Car" form: Name optional (at most 15
-            // characters); Engine / VIN letters and digits only (at most 17);
+            // characters); VIN optional, but when given it must be a real
+            // VIN that decodes to a vehicle (same check as Car Intake);
             // a name, phone or email is still needed (checked below).
             if (fromCrm) {
                 const bad = (text) => res.status(400).json({ success: false, message: text });
                 if (hasValue(values.name) && values.name.length > JUNK_CAR_CRM_LIMITS.name) {
                     return bad(`Name can be at most ${JUNK_CAR_CRM_LIMITS.name} characters`);
                 }
+                // VIN: checked like the Car Intake VIN decoder: exactly 17
+                // letters and digits with no I, O or Q, and NHTSA must decode
+                // it to a vehicle (nothing is saved to Car Intake). Stored in
+                // capitals. Year / Make / Model left blank are filled in from
+                // the decoded vehicle.
                 if (hasValue(values.engineOrVin)) {
-                    if (!/^[A-Za-z0-9]+$/.test(values.engineOrVin)) {
-                        return bad("Engine / VIN number can have letters and digits only");
+                    const vinText = String(values.engineOrVin).trim().toUpperCase();
+                    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vinText)) {
+                        return bad("VIN must be exactly 17 letters and digits (I, O and Q are not allowed)");
                     }
-                    if (values.engineOrVin.length > JUNK_CAR_CRM_LIMITS.engineOrVin) {
-                        return bad(`Engine / VIN number can be at most ${JUNK_CAR_CRM_LIMITS.engineOrVin} characters`);
+                    const decoded = await decodeVin(vinText);
+                    if (!decoded.ok) {
+                        return res.status(decoded.reason === "unavailable" ? decoded.status : 400).json({
+                            success: false,
+                            message:
+                                decoded.reason === "unavailable"
+                                    ? "The VIN could not be checked right now. Try again, or leave the VIN blank."
+                                    : decoded.error,
+                        });
+                    }
+                    values.engineOrVin = vinText;
+                    const vehicle = decoded.vehicle || {};
+                    if (!hasValue(values.make) && vehicle.make) {
+                        values.make = vehicle.make.slice(0, JUNK_CAR_TEXT_LIMITS.make);
+                    }
+                    if (!hasValue(values.model) && vehicle.model) {
+                        values.model = vehicle.model.slice(0, JUNK_CAR_TEXT_LIMITS.model);
+                    }
+                    if (
+                        (values.year === undefined || values.year === null) &&
+                        Number.isInteger(vehicle.year) &&
+                        vehicle.year >= MIN_JUNK_YEAR &&
+                        vehicle.year <= new Date().getFullYear()
+                    ) {
+                        values.year = vehicle.year;
                     }
                 }
                 if (hasValue(values.condition) && values.condition.length > JUNK_CAR_CRM_LIMITS.condition) {
