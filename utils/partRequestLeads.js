@@ -19,6 +19,14 @@ const PART_REQUEST_ALL_STATUSES = [
     ...PART_REQUEST_REMOVED_STATUSES,
 ];
 
+// A closed request is final: its status and remark can no longer be changed.
+// "Completed" is the older name for a finished request.
+const PART_REQUEST_CLOSED_STATUSES = ["Lead Closed", "Completed"];
+const PART_REQUEST_CLOSED_REGEX = statusRegex(PART_REQUEST_CLOSED_STATUSES);
+const isClosedPartRequestStatus = (status) =>
+    typeof status === "string" && PART_REQUEST_CLOSED_REGEX.test(status);
+const PART_REQUEST_CLOSED_MESSAGE = "This request is closed. Its status and remark can no longer be changed.";
+
 // Query condition: requests that are NOT removed (missing status included).
 const PART_REQUEST_VISIBLE_FILTER = { status: { $not: statusRegex(PART_REQUEST_REMOVED_STATUSES) } };
 
@@ -36,4 +44,7 @@ module.exports = {
     PART_REQUEST_ALL_STATUSES,
     PART_REQUEST_VISIBLE_FILTER,
     toPartRequestStatus,
+    PART_REQUEST_CLOSED_REGEX,
+    isClosedPartRequestStatus,
+    PART_REQUEST_CLOSED_MESSAGE,
 };

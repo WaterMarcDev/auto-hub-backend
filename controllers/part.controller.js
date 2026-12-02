@@ -7,6 +7,15 @@ const {
   isInputError,
 } = require("../utils/inventoryFieldRules");
 
+const { toPartCode, renumberPartCodes } = require("../utils/partCode");
+const { PART_NAME_COLLATION } = require("../utils/partNameOrder");
+
+// Re-arrange the part codes in alphabetical order after a part is added,
+// renamed or deleted. The part itself is already saved: if this fails it is
+// logged and fixed on the next run (part list load / server start).
+const rearrangeCodes = () =>
+  renumberPartCodes().catch((err) => console.error("Part codes: could not re-arrange:", err.message));
+
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Another (not deleted) part with the same name, ignoring case and extra
@@ -53,6 +62,8 @@ const sameAs = (value, stored) =>
 // re-checked against the newer format rules. Returns { error } or { values }.
 const validatePartInput = (body, existing) => {
   const isUpdate = Boolean(existing);
+  // "code" is not taken from the form: it is assigned automatically, in
+  // alphabetical order of the part names (utils/partCode.js).
   const { name, shortName, unit, weight, dimensions, image, description } = body;
   const values = {};
   const provided = (v) => !isUpdate || v !== undefined;
@@ -115,7 +126,9 @@ const validatePartInput = (body, existing) => {
 
   // Description: optional text, max 500 chars.
   if (provided(description)) {
-    if (isBlankValue(description)) values.description = "";
+    if (typeof description === "string" && description.length > 0 && !description.trim()) {
+      return { error: "Description cannot be only spaces" };
+    } else if (isBlankValue(description)) values.description = "";
     else if (typeof description !== "string") return { error: "Description must be text" };
     else {
       const text = description.trim();
@@ -153,7 +166,6 @@ const createPart = async (req, res) => {
         message: "Part with this name already exists",
       });
     }
-
     const part = await Part.create({
       name: v.name,
       shortName: v.shortName,
@@ -165,9 +177,12 @@ const createPart = async (req, res) => {
       description: v.description,
     });
 
+    // The new part takes its alphabetical place in the codes (the parts
+    // after it move up by one); its code is sent back.
+    await rearrangeCodes();
     res.status(201).json({
       message: "Part created successfully",
-      data: part,
+      data: (await Part.findById(part._id)) || part,
     });
   } catch (error) {
     if (isInputError(error)) {
@@ -188,6 +203,11 @@ const getAllParts = async (req, res) => {
     const limit = parseInt(req.query.limit) || 10;
     const skip = (page - 1) * limit;
 
+    // Codes in alphabetical order before listing (normally already: they are
+    // re-arranged when a part is added / renamed / deleted). A failure here
+    // never blocks the list.
+    await rearrangeCodes();
+
     // Build filter object (exclude soft-deleted, and the parts removed from
     // the CRM: see utils/removedParts.js)
     const filter = { deleted: { $ne: true }, $nor: removedPartsNor("name") };
@@ -195,12 +215,19 @@ const getAllParts = async (req, res) => {
     // to cause a server error).
     const searchWords = String(req.query.search || "").trim().split(/\s+/).filter(Boolean).slice(0, 10);
     if (searchWords.length) {
-      filter.name = { $regex: searchWords.map(escapeRegex).join("\\s+"), $options: "i" };
+      // Part name, or the part code ("001" or "1" finds Fuel Tank 001).
+      const code = toPartCode(searchWords.join(" "));
+      filter.$or = [
+        { name: { $regex: searchWords.map(escapeRegex).join("\\s+"), $options: "i" } },
+        ...(code ? [{ code }] : []),
+      ];
     }
     const parts = await Part.find(filter)
       .skip(skip)
       .limit(limit)
-      .sort({ name: 1 });
+      // A -> Z, the same order as the codes (001 first).
+      .collation(PART_NAME_COLLATION)
+      .sort({ name: 1, _id: 1 });
     const total = await Part.countDocuments(filter);
 
     res.status(200).json({
@@ -258,7 +285,6 @@ const updatePart = async (req, res) => {
     if (v.name && (await findDuplicatePart(v.name, existing._id))) {
       return res.status(400).json({ message: "Part with this name already exists" });
     }
-
     // Omitted (undefined) fields keep the stored value; blank clears them.
     const part = await Part.findByIdAndUpdate(
       req.params.id,
@@ -266,9 +292,11 @@ const updatePart = async (req, res) => {
       { new: true }
     );
 
+    // A renamed part moves to its new alphabetical place in the codes.
+    await rearrangeCodes();
     res.status(200).json({
       message: "Part updated successfully",
-      data: part,
+      data: (part && (await Part.findById(part._id))) || part,
     });
   } catch (error) {
     if (isInputError(error)) {
@@ -296,6 +324,8 @@ const deletePart = async (req, res) => {
     part.deletedAt = new Date();
     await part.save();
 
+    // A deleted part has no code; the parts after it move down by one.
+    await rearrangeCodes();
     res.status(200).json({ message: "Part deleted successfully" });
   } catch (error) {
     console.error("Error deleting part:", error);

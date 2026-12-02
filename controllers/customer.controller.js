@@ -213,6 +213,12 @@ const createCustomer = async (req, res) => {
     // Every customer: a mobile number, when given, must be a 10-digit US
     // number; it is stored as "(XXX) XXX-XXXX".
     const hasMobile = mobileNo !== undefined && mobileNo !== null && String(mobileNo).trim() !== "";
+    // Add New Customer (no type): Customer Name and Mobile Number are the
+    // only required fields. Waiver / Car Intake flows (which send a type)
+    // keep their own rules.
+    if (!normalizedType && !hasMobile) {
+      return res.status(400).json({ error: "Mobile number is required.", message: "Mobile number is required." });
+    }
     if (hasMobile && !formatUsPhone(mobileNo)) {
       return res.status(400).json({ error: US_PHONE_ERROR });
     }

@@ -19,6 +19,16 @@ function parseEntryFee(raw) {
   return { value: Math.round(value * 100) / 100 };
 }
 
+// The entry fee in force now: the latest saved setting, or $2 when none has
+// been saved (same default GET /api/entry-fee shows). Check-In always charges
+// this amount.
+const DEFAULT_ENTRY_FEE = 2;
+const getCurrentEntryFee = async () => {
+  const setting = await EntryFee.findOne().sort({ createdAt: -1 }).select("entryFee").lean();
+  const fee = Number(setting?.entryFee);
+  return Number.isFinite(fee) ? Math.round(fee * 100) / 100 : DEFAULT_ENTRY_FEE;
+};
+
 // @desc    Get entry fee setting
 // @route   GET /api/entry-fee
 // @access  Private/Admin
@@ -94,6 +104,8 @@ const updateEntryFee = async (req, res) => {
 };
 
 module.exports = {
+  getCurrentEntryFee,
+  DEFAULT_ENTRY_FEE,
   getEntryFee,
   updateEntryFee,
   parseEntryFee,
