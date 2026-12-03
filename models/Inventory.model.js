@@ -321,6 +321,13 @@ inventorySchema.index({ "sale.channel": 1, "sale.orderId": 1 });
 inventorySchema.index({ "ebayQuantitySync.status": 1, "ebayQuantitySync.nextAttemptAt": 1 }, { sparse: true });
 inventorySchema.index({ "returnInfo.status": 1 }, { sparse: true });
 
+// Master Parts list in alphabetical order of part name (see
+// utils/partNameOrder.js): lets MongoDB read the items already sorted.
+inventorySchema.index(
+  { partName: 1, _id: 1 },
+  { collation: require("../utils/partNameOrder").PART_NAME_COLLATION, name: "partName_alphabetical" }
+);
+
 const Inventory = mongoose.model("Inventory", inventorySchema);
 
 module.exports = Inventory;

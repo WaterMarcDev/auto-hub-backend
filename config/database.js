@@ -21,7 +21,14 @@ const connectDB = async () => {
 
 
     console.log(`MongoDB Connected: ${conn.connection.host}`);
-    
+
+    // Master part codes (001, 002, ...) are checked to be in alphabetical
+    // order and fixed if not. In the background, so a problem here never
+    // stops the server; it is retried whenever the part list loads.
+    require("../utils/partCode")
+      .renumberPartCodes()
+      .catch((err) => console.error("Part codes: could not assign:", err.message));
+
   } catch (error) {
     console.error("Error connecting to MongoDB:", error.message);
     process.exit(1);

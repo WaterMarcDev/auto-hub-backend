@@ -7,6 +7,13 @@ const CarIntake = require("../models/CarIntake.model");
 const Tag = require("../models/Tag.model");
 const { isWixExcludedPart } = require("../utils/wixExportExclusions");
 const { removedPartsNor, isRemovedPart } = require("../utils/removedParts");
+const {
+  inventoryPartSearchCondition,
+  inventoryPartCodeCondition,
+  partCodeMapForNames,
+  codeForName,
+} = require("../utils/partCode");
+const { PART_NAME_COLLATION } = require("../utils/partNameOrder");
 const { resolvePartPrice } = require("../utils/partPricing");
 const { isGermanVehicle } = require("../utils/vehicleClassification");
 const {
@@ -721,13 +728,8 @@ const getAllInventories = async (req, res) => {
 
       console.log("Search Query:", req.query.search);
 
-      const search = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-      filter.partName = {
-        $regex: search,
-        $options: "i",
-      };
-      // filter.partName = { $regex: req.query.search, $options: "i" };
+      // Part name, or a master part code ("001" finds every Fuel Tank).
+      filter.$and = [...(filter.$and || []), await inventoryPartSearchCondition(req.query.search)];
     }
 
     const total = await Inventory.countDocuments(filter);
@@ -780,8 +782,13 @@ const getPartsMasterList = async (req, res) => {
       
       console.log("Search Query:", req.query.search);
 
-      const search = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      filter.partName = { $regex: search, $options: "i" };
+      // Part name, or a master part code ("001" finds every Fuel Tank).
+      filter.$and = [...(filter.$and || []), await inventoryPartSearchCondition(req.query.search)];
+    }
+    // Code dropdown: only the items of the part with this code (works with
+    // the search box and the other filters).
+    if (String(req.query.partCode || "").trim()) {
+      filter.$and = [...(filter.$and || []), await inventoryPartCodeCondition(req.query.partCode)];
     }
 
     console.log("Mongo Filter:", JSON.stringify(filter, null, 2));
@@ -795,17 +802,24 @@ const getPartsMasterList = async (req, res) => {
       .select(
         "partName unit cleaned quality location weight dimensions remarks sku year color saleStatus sale.channel sale.orderNumber sale.soldAt sale.assetTag quantityAvailable quantitySold returnInfo.status ebayListingId ebayQuantitySync.status ebayQuantitySync.lastError"
       )
+      // Alphabetical by part name (same order as the part codes: 001 first),
+      // ignoring capitals and spaces; _id keeps the pages stable.
+      .collation(PART_NAME_COLLATION)
+      .sort({ partName: 1, _id: 1 })
+      .allowDiskUse(true)
       .skip(skip)
       .limit(limit)
-      .sort({ updatedAt: -1 })
       .lean();
 
     // Asset tags point at the inventory item (Tag.inventoryId).
     const tagByInventory = await getAssetTagMap(items.map((it) => it._id));
+    // Master part code of each item (Fuel Tank -> "001"), shown in the list.
+    const codeByName = await partCodeMapForNames(items.map((it) => it.partName));
 
     const parts = items.map((it) => ({
       _id: it._id,
       partName: it.partName,
+      partCode: codeForName(codeByName, it.partName),
       remarks: it.remarks || "",
       assetTag: tagByInventory.get(String(it._id)) || it.sale?.assetTag || null,
       unit: it.unit,

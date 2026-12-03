@@ -6,7 +6,29 @@ const {
     PART_REQUEST_STATUSES,
     PART_REQUEST_VISIBLE_FILTER,
     toPartRequestStatus,
+    PART_REQUEST_CLOSED_REGEX,
+    isClosedPartRequestStatus,
+    PART_REQUEST_CLOSED_MESSAGE,
 } = require("../utils/partRequestLeads");
+
+// Update a part request only while it is not closed (checked and changed in
+// one step, so a request closed a moment ago is not changed either). Returns
+// the updated request, or sends 404 / 409 and returns null.
+const updateOpenPartRequest = async (res, id, update) => {
+    const updated = await PartRequest.findOneAndUpdate(
+        { _id: id, status: { $not: PART_REQUEST_CLOSED_REGEX } },
+        update,
+        { new: true }
+    );
+    if (updated) return updated;
+    const exists = await PartRequest.exists({ _id: id });
+    if (!exists) {
+        res.status(404).json({ success: false, message: "Request not found" });
+    } else {
+        res.status(409).json({ success: false, message: PART_REQUEST_CLOSED_MESSAGE });
+    }
+    return null;
+};
 
 // Sources a request can be given: "Online" (website form) and "Offline"
 // (entered in the CRM) are set automatically at creation; staff can choose
@@ -484,15 +506,9 @@ exports.updatePartRequestRemark = async (req, res) => {
             return res.status(404).json({ success: false, message: "Request not found" });
         }
 
-        const updated =
-            await PartRequest.findByIdAndUpdate(
-                req.params.id,
-                { remark: cleanRemark },
-                { new: true }
-            );
-        if (!updated) {
-            return res.status(404).json({ success: false, message: "Request not found" });
-        }
+        // A closed request's remark can't be changed.
+        const updated = await updateOpenPartRequest(res, req.params.id, { remark: cleanRemark });
+        if (!updated) return;
 
         res.status(200).json({
             success: true,
@@ -533,11 +549,12 @@ exports.updateStatus = async (req, res) => {
             }
         }
 
-        const request = await PartRequest.findByIdAndUpdate(
-            id,
-            update,
-            { new: true }
-        );
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(404).json({ success: false, message: "Request not found" });
+        }
+        // A closed request's status can't be changed.
+        const request = await updateOpenPartRequest(res, id, update);
+        if (!request) return;
 
         res.json({
             success: true,
@@ -608,6 +625,11 @@ exports.patchPartRequest = async (req, res) => {
                 success: false,
                 message: "Part request not found",
             });
+        }
+
+        // A closed request's status and remark can't be changed.
+        if (("status" in updates || "remark" in updates) && isClosedPartRequestStatus(request.status)) {
+            return res.status(409).json({ success: false, message: PART_REQUEST_CLOSED_MESSAGE });
         }
 
         // Same rule as lead capture: a request must keep at least one way

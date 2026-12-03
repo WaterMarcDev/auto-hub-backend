@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const CheckIn = require("../models/CheckIn.model");
 const Transaction = require("../models/Transaction.model");
 const Customer = require("../models/Customer.model");
+const { getCurrentEntryFee } = require("./entryFee.controller");
 const { containsRegex, personSearchClauses } = require("../utils/searchRegex");
 const fs = require("fs");
 const path = require("path");
@@ -41,12 +42,6 @@ function checkPersons(numberOfPersons, persons) {
   return { numberOfPersons: n, persons: cleaned };
 }
 
-// U-Pull form: entry amount limits, in dollars.
-const CHECKIN_AMOUNT_MIN = 1;
-const CHECKIN_AMOUNT_MAX = 10;
-
-// Money: at most 2 decimal places.
-const isWholeCents = (n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
 
 // Create a new check-in. Expects body: { customer: ObjectId, transaction: { ...transactionData }, employeeSignature: string }
 // checkInTime is automatic, checkedInBy is taken from req.user (assumes auth middleware sets req.user)
@@ -113,21 +108,13 @@ exports.create = async (req, res) => {
     if (!cust) return bad(404, "Customer not found");
 
     // validate transaction data
-    const { amount, paymentMethod } = transactionData;
-    if (amount == null || amount === "") return bad(400, "Please enter the amount");
+    const { paymentMethod } = transactionData;
     if (!paymentMethod) return bad(400, "Please select the type of payment");
 
-    // U-Pull form: the entry amount is $1 – $10, in dollars and cents.
-    const numericAmount = typeof amount === "boolean" ? NaN : Number(amount);
-    if (Number.isFinite(numericAmount) && !isWholeCents(numericAmount)) {
-      return bad(400, "Amount can have at most 2 decimal places");
-    }
-    if (!Number.isFinite(numericAmount) || numericAmount < CHECKIN_AMOUNT_MIN || numericAmount > CHECKIN_AMOUNT_MAX) {
-      return res.status(400).json({
-        message: `Amount must be between $${CHECKIN_AMOUNT_MIN} and $${CHECKIN_AMOUNT_MAX}`,
-        error: `Amount must be between $${CHECKIN_AMOUNT_MIN} and $${CHECKIN_AMOUNT_MAX}`,
-      });
-    }
+    // Amount: always the entry fee set by the admin (Entry Fee Settings).
+    // Any amount sent by the form is ignored, so it can't be changed at
+    // check-in.
+    const numericAmount = await getCurrentEntryFee();
     const personsCheck = checkPersons(numberOfPersons, persons);
     if (personsCheck.error) {
       return res.status(400).json({ message: personsCheck.error, error: personsCheck.error });

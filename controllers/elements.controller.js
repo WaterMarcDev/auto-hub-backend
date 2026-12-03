@@ -78,6 +78,9 @@ const validateElementInput = (body, partial) => {
   }
   if (description !== undefined && description !== null) {
     if (typeof description !== "string") return { error: "Description must be text." };
+    if (description.length > 0 && !description.trim()) {
+      return { error: "Description cannot be only spaces." };
+    }
     if (description.trim().length > MAX_ELEMENT_DESCRIPTION_LENGTH) {
       return { error: `Description can be at most ${MAX_ELEMENT_DESCRIPTION_LENGTH} characters.` };
     }

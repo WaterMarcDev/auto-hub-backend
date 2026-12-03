@@ -26,6 +26,7 @@ const requiredTextError = (value, label, max) => {
 const descriptionError = (value) => {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") return "Description must be text.";
+  if (!value.trim()) return "Description cannot be only spaces.";
   if (value.trim().length > MAX_MODEL_DESCRIPTION_LENGTH) {
     return `Description can be at most ${MAX_MODEL_DESCRIPTION_LENGTH} characters.`;
   }
