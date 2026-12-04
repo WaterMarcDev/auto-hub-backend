@@ -26,15 +26,8 @@ const toPartCode = (value) => {
 
 // A -> Z ignoring capitals; numbers in names in natural order ("Engine 2"
 // before "Engine 10"). Two parts with the same name keep a fixed order.
-const alphabetical = (a, b) =>
-  // Same rule as the lists' database sort (utils/partNameOrder.js): capitals,
-  // spaces and symbols ignored, numbers in natural order.
-  String(a.name || "").localeCompare(String(b.name || ""), "en", {
-    sensitivity: "accent",
-    numeric: true,
-    ignorePunctuation: true,
-  }) ||
-  String(a._id).localeCompare(String(b._id));
+// Same rule as the Parts and Master Parts lists (utils/partNameOrder.js).
+const alphabetical = require("./partNameOrder").byNameThenId("name");
 
 // Give every part its alphabetical code. Only parts whose code is wrong are
 // written: first their old code is cleared, then the new one is set (codes

@@ -13,7 +13,7 @@ const {
   partCodeMapForNames,
   codeForName,
 } = require("../utils/partCode");
-const { PART_NAME_COLLATION } = require("../utils/partNameOrder");
+const { comparePartNames } = require("../utils/partNameOrder");
 const { resolvePartPrice } = require("../utils/partPricing");
 const { isGermanVehicle } = require("../utils/vehicleClassification");
 const {
@@ -754,6 +754,54 @@ const getAllInventories = async (req, res) => {
 
 // Master parts list endpoint (paginated, filtered, reduced fields)
 // GET /api/inventory/parts
+// One page of the Master Parts list in A -> Z part name order, without a
+// database collation (Azure Cosmos DB / DocumentDB rejects it):
+//   1. count the matching items per part name (one $group, a few dozen names);
+//   2. sort the names in code (utils/partNameOrder.js), names that sort the
+//      same ("fuelTank" / "Fuel Tank") forming one group, ordered by _id;
+//   3. work out which groups the page covers and how many to skip / take
+//      from each, so only the items of this page are read.
+// Returns { total, pieces: [{ names, skip, limit }] } in page order.
+const pageByPartName = async (filter, skip, limit) => {
+  // Cast like find() does (make / model / trim ids as ObjectIds): aggregate
+  // does not cast its $match.
+  const match = Inventory.find(filter).cast();
+  const counts = await Inventory.aggregate([
+    { $match: match },
+    { $group: { _id: "$partName", n: { $sum: 1 } } },
+  ]);
+  counts.sort((a, b) => comparePartNames(a._id, b._id) || String(a._id).localeCompare(String(b._id)));
+
+  const groups = [];
+  for (const c of counts) {
+    const last = groups[groups.length - 1];
+    const name = c._id ?? null;
+    if (last && comparePartNames(last.names[0], name) === 0) {
+      last.names.push(name);
+      last.n += c.n;
+    } else {
+      groups.push({ names: [name], n: c.n });
+    }
+  }
+
+  const total = groups.reduce((sum, g) => sum + g.n, 0);
+  const pieces = [];
+  let offset = Math.max(0, skip);
+  let remaining = Math.max(0, limit);
+  for (const g of groups) {
+    if (remaining === 0) break;
+    if (offset >= g.n) {
+      offset -= g.n;
+      continue;
+    }
+    const take = Math.min(g.n - offset, remaining);
+    pieces.push({ names: g.names, skip: offset, limit: take });
+    remaining -= take;
+    offset = 0;
+  }
+  return { total, pieces };
+};
+
 const getPartsMasterList = async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
@@ -793,23 +841,28 @@ const getPartsMasterList = async (req, res) => {
 
     console.log("Mongo Filter:", JSON.stringify(filter, null, 2));
 
-    const total = await Inventory.countDocuments(filter);
+    // Alphabetical by part name (same order as the part codes: 001 first),
+    // ignoring capitals and spaces; _id keeps the pages stable. Worked out
+    // in code (pageByPartName), not with a database collation: Azure Cosmos
+    // DB / DocumentDB rejects collation.
+    const { total, pieces } = await pageByPartName(filter, skip, limit);
 
-    const items = await Inventory.find(filter)
-      .populate("make", "name shortName")
-      .populate("model", "name shortName")
-      .populate("trim", "name shortName")
-      .select(
-        "partName unit cleaned quality location weight dimensions remarks sku year color saleStatus sale.channel sale.orderNumber sale.soldAt sale.assetTag quantityAvailable quantitySold returnInfo.status ebayListingId ebayQuantitySync.status ebayQuantitySync.lastError"
+    const pageParts = await Promise.all(
+      pieces.map((piece) =>
+        Inventory.find({ $and: [filter, { partName: { $in: piece.names } }] })
+          .populate("make", "name shortName")
+          .populate("model", "name shortName")
+          .populate("trim", "name shortName")
+          .select(
+            "partName unit cleaned quality location weight dimensions remarks sku year color saleStatus sale.channel sale.orderNumber sale.soldAt sale.assetTag quantityAvailable quantitySold returnInfo.status ebayListingId ebayQuantitySync.status ebayQuantitySync.lastError"
+          )
+          .sort({ _id: 1 })
+          .skip(piece.skip)
+          .limit(piece.limit)
+          .lean()
       )
-      // Alphabetical by part name (same order as the part codes: 001 first),
-      // ignoring capitals and spaces; _id keeps the pages stable.
-      .collation(PART_NAME_COLLATION)
-      .sort({ partName: 1, _id: 1 })
-      .allowDiskUse(true)
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    );
+    const items = pageParts.flat();
 
     // Asset tags point at the inventory item (Tag.inventoryId).
     const tagByInventory = await getAssetTagMap(items.map((it) => it._id));

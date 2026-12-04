@@ -6,26 +6,49 @@ const {
     PART_REQUEST_STATUSES,
     PART_REQUEST_VISIBLE_FILTER,
     toPartRequestStatus,
-    PART_REQUEST_CLOSED_REGEX,
     isClosedPartRequestStatus,
     PART_REQUEST_CLOSED_MESSAGE,
 } = require("../utils/partRequestLeads");
 
-// Update a part request only while it is not closed (checked and changed in
-// one step, so a request closed a moment ago is not changed either). Returns
-// the updated request, or sends 404 / 409 and returns null.
+// Update a part request only while it is not closed. Returns the updated
+// request, or sends 404 / 409 and returns null.
+//
+// The request is read and "closed" is checked in code; then the update only
+// applies if the status is still the one just read (filter { _id, status }).
+// If someone changed it in between (e.g. closed it a moment ago), nothing
+// matches and 409 is returned, so a closed request is never changed.
+// No regex / $not in the filter: Azure Cosmos DB / DocumentDB did not apply
+// { status: { $not: /Lead Closed|Completed/i } } correctly.
+const PART_REQUEST_CHANGED_MESSAGE =
+    "This request was just changed by someone else. Please reload and try again.";
 const updateOpenPartRequest = async (res, id, update) => {
+    const current = await PartRequest.findById(id).select("status").lean();
+    if (!current) {
+        res.status(404).json({ success: false, message: "Request not found" });
+        return null;
+    }
+    if (isClosedPartRequestStatus(current.status)) {
+        res.status(409).json({ success: false, message: PART_REQUEST_CLOSED_MESSAGE });
+        return null;
+    }
+
     const updated = await PartRequest.findOneAndUpdate(
-        { _id: id, status: { $not: PART_REQUEST_CLOSED_REGEX } },
+        // null also matches a request with no status saved.
+        { _id: id, status: current.status ?? null },
         update,
         { new: true }
     );
     if (updated) return updated;
-    const exists = await PartRequest.exists({ _id: id });
-    if (!exists) {
+
+    // Changed or deleted between the read and the update.
+    const now = await PartRequest.findById(id).select("status").lean();
+    if (!now) {
         res.status(404).json({ success: false, message: "Request not found" });
     } else {
-        res.status(409).json({ success: false, message: PART_REQUEST_CLOSED_MESSAGE });
+        res.status(409).json({
+            success: false,
+            message: isClosedPartRequestStatus(now.status) ? PART_REQUEST_CLOSED_MESSAGE : PART_REQUEST_CHANGED_MESSAGE,
+        });
     }
     return null;
 };

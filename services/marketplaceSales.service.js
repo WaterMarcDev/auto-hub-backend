@@ -675,6 +675,15 @@ async function syncWixSales() {
   const startedAt = new Date();
   const total = emptyResult();
   try {
+    // Online selling on Wix paused: don't ask Wix for orders at all (the key
+    // has no "Read Orders" permission then, so every run would fail with
+    // 403). eBay sales and eBay returns keep running. Set
+    // DISABLE_WIX_SALES_SYNC=false (or remove it) and restart to resume;
+    // the next run catches up from the last successful Wix sync.
+    if (process.env.DISABLE_WIX_SALES_SYNC === "true") {
+      await recordRun("wix", startedAt, { status: "skipped", error: "Wix sales sync is paused (DISABLE_WIX_SALES_SYNC=true)", advance: false });
+      return { channel: "wix", skipped: "Wix sales sync paused" };
+    }
     if (!process.env.WIX_API_KEY || !process.env.WIX_SITE_ID) {
       await recordRun("wix", startedAt, { status: "skipped", error: "WIX_API_KEY / WIX_SITE_ID are not set", advance: false });
       return { channel: "wix", skipped: "Wix credentials not set" };

@@ -44,6 +44,18 @@ router.get("/:platform/messages", auth, oauthController.fetchMessages);
 // POST /api/integrations/:platform/sync - Run full marketplace sync
 router.post("/:platform/sync", auth, oauthController.syncPlatform);
 
+// Any other method on the sync URL (e.g. a GET from a browser, or a link
+// preview when the URL is pasted into a chat) gets 405 "use POST" instead of
+// a confusing 404 "route not found". Nothing is run.
+router.all("/:platform/sync", (req, res, next) => {
+  if (req.method === "OPTIONS") return next(); // CORS preflight
+  res.set("Allow", "POST");
+  return res.status(405).json({
+    success: false,
+    message: "Method Not Allowed. Use POST to run a sync.",
+  });
+});
+
 // ─── Standard Integration CRUD Routes ────────────────────────────────────
 
 // GET /api/integrations
