@@ -4,6 +4,7 @@ const os = require("os");
 const mongoose = require("mongoose");
 const { auth, requireAdmin } = require("../middleware/auth");
 const { getRateLimiterStats } = require("../middleware/rateLimiter");
+const { countRecords } = require("../utils/recordCount");
 
 // Models for diagnostics
 let CheckIn, Customer, Waiver, Inventory, Transaction, User, EbaySyncRun;
@@ -147,12 +148,14 @@ router.get("/analytics", auth, requireAdmin, async (req, res) => {
       try {
         const [cCheckIns, cCustomers, cWaivers, cInventory, cTransactions, cUsers] =
           await Promise.allSettled([
-            CheckIn?.estimatedDocumentCount?.() ?? Promise.resolve(0),
-            Customer?.estimatedDocumentCount?.() ?? Promise.resolve(0),
-            Waiver?.estimatedDocumentCount?.() ?? Promise.resolve(0),
-            Inventory?.estimatedDocumentCount?.() ?? Promise.resolve(0),
-            Transaction?.estimatedDocumentCount?.() ?? Promise.resolve(0),
-            User?.estimatedDocumentCount?.() ?? Promise.resolve(0),
+            // Same counting as the Dashboard (utils/recordCount.js): a
+            // failed or 0 estimate is checked with the exact count.
+            countRecords(CheckIn),
+            countRecords(Customer),
+            countRecords(Waiver),
+            countRecords(Inventory),
+            countRecords(Transaction),
+            countRecords(User),
           ]);
 
         counts.checkIns = cCheckIns.status === "fulfilled" ? cCheckIns.value : 0;

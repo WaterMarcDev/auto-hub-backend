@@ -360,7 +360,10 @@ const getEarningGoal = async (req, res) => {
 const getBusinessRecordCounts = async (req, res) => {
   try {
     const User = require("../models/User.model");
-    const estimate = (Model) => Model.estimatedDocumentCount();
+    // Quick estimate, checked with the exact count when it fails or says 0
+    // (utils/recordCount.js), so e.g. Signed Waivers never shows a wrong 0.
+    const { countRecords } = require("../utils/recordCount");
+    const estimate = (Model) => countRecords(Model);
     const results = await Promise.allSettled([
       estimate(CheckIn),
       estimate(Customer),

@@ -8,7 +8,7 @@ const {
 } = require("../utils/inventoryFieldRules");
 
 const { toPartCode, renumberPartCodes } = require("../utils/partCode");
-const { PART_NAME_COLLATION } = require("../utils/partNameOrder");
+const { byNameThenId } = require("../utils/partNameOrder");
 
 // Re-arrange the part codes in alphabetical order after a part is added,
 // renamed or deleted. The part itself is already saved: if this fails it is
@@ -222,13 +222,15 @@ const getAllParts = async (req, res) => {
         ...(code ? [{ code }] : []),
       ];
     }
-    const parts = await Part.find(filter)
-      .skip(skip)
-      .limit(limit)
-      // A -> Z, the same order as the codes (001 first).
-      .collation(PART_NAME_COLLATION)
-      .sort({ name: 1, _id: 1 });
-    const total = await Part.countDocuments(filter);
+    // A -> Z, the same order as the codes (001 first). Sorted in code, not
+    // with a database collation (Azure Cosmos DB / DocumentDB rejects it).
+    // The part catalog is small (tens of parts), so all matching parts are
+    // read, sorted, then the requested page is cut out.
+    const matching = await Part.find(filter);
+    matching.sort(byNameThenId("name"));
+    const start = Math.max(0, skip);
+    const parts = matching.slice(start, start + Math.abs(limit));
+    const total = matching.length;
 
     res.status(200).json({
       parts,

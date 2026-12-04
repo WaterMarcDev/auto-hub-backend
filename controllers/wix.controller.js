@@ -129,8 +129,13 @@ const syncWithWix = async (req, res) => {
 
     console.log("UNSYNCED INVENTORIES:", inventoriesToSync.length);   //temp debug by shiva
     // Prepare data for Wix
+    // A part with no year, or whose make / model / trim was deleted
+    // (populate gives null), used to crash the whole export with
+    // "Cannot read properties of null (reading 'toString' / 'name')".
+    // Missing values are now sent as "".
+    const text = (v) => (v === undefined || v === null ? "" : String(v));
     const wixData = inventoriesToSync.map((item) => ({
-      name: item.partName
+      name: text(item.partName)
         .replace(/([A-Z])/g, " $1")
         .replace(/^./, (str) => str.toUpperCase())
         .trim(),
@@ -148,18 +153,18 @@ const syncWithWix = async (req, res) => {
       price: 1,
       // price: 0,
       visible: false,
-      slug: `${item.make.name}-${item.model.name}-${item.trim.name
-        }-${item.partName.replace(/([A-Z])/g, "-$1").replace(/^-/, "")}-${item.year
+      slug: `${text(item.make?.name)}-${text(item.model?.name)}-${text(item.trim?.name)
+        }-${text(item.partName).replace(/([A-Z])/g, "-$1").replace(/^-/, "")}-${text(item.year)
         }`,
-      brand: item.make.name,
+      brand: text(item.make?.name),
       category: item.category,   //added by shiva
 
       customTextFields: [
         { title: "externalId", value: item._id.toString() },
-        { title: "make", value: item.make.name },
-        { title: "model", value: item.model.name },
-        { title: "trim", value: item.trim.name },
-        { title: "year", value: item.year.toString() },
+        { title: "make", value: text(item.make?.name) },
+        { title: "model", value: text(item.model?.name) },
+        { title: "trim", value: text(item.trim?.name) },
+        { title: "year", value: text(item.year) },
       ],
       // customTextFields: [
       //   { externalId: item._id.toString() },
