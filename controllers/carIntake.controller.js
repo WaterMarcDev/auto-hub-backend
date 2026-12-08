@@ -2267,7 +2267,12 @@ const bulkUploadCarIntakes = async (req, res) => {
   }
 };
 
-// @desc    Bulk upload scraped car records from Excel (sheet named 'GONE')
+// A VIN: 17 letters/digits without I, O or Q (same rule as the rest of the CRM).
+const VIN_FORMAT = /^[A-HJ-NPR-Z0-9]{17}$/;
+
+// @desc    Bulk upload scraped car records from Excel (sheet named 'GONE').
+//          Only rows whose 'What Happen?' is "Crushed" are imported, as
+//          status "scraped"; every other row is skipped with its reason.
 // @route   POST /api/car-intake/bulk-upload-scraped
 // @access  Private
 const bulkUploadScraped = async (req, res) => {
@@ -2317,6 +2322,7 @@ const bulkUploadScraped = async (req, res) => {
       .select("vin")
       .lean();
     const existingSet = new Set(existing.map((d) => d.vin));
+    const sheetVins = new Set(); // VINs already queued from this sheet
 
     const toInsert = [];
 
@@ -2324,51 +2330,52 @@ const bulkUploadScraped = async (req, res) => {
       const row = data[i];
       const rowNumber = i + 2;
       try {
-        // Determine status from 'What Happen?' / variants. Support 'crushed', 'sold', 'towed'.
+        // Only crushed cars are imported (this import is for the scraper):
+        // 'What Happen?' must be exactly "Crushed" (letter case and extra
+        // spaces ignored). Sold, Towed, empty and anything else is skipped.
         const what =
-          row["What Happen?"] ||
-          row["What Happend?"] ||
-          row["What Happened?"] ||
-          row.what ||
-          row.what_happen ||
-          row.what_happend ||
+          row["What Happen?"] ??
+          row["What Happend?"] ??
+          row["What Happened?"] ??
+          row.what ??
+          row.what_happen ??
+          row.what_happend ??
           row.what_happened;
-
-        let statusForRow = null;
-        const whatMissing =
-          what === undefined || what === null || String(what).trim() === "";
-
-        if (whatMissing) {
-          // If 'What' not provided, save as intake and apply default yard values later
-          statusForRow = "intake";
-        } else {
-          const whatStr = String(what).trim().toLowerCase();
-          if (whatStr.includes("crush") || whatStr.includes("crushed")) {
-            statusForRow = "scraped";
-          } else if (whatStr.includes("sold")) {
-            statusForRow = "sold";
-          } else if (whatStr.includes("tow") || whatStr.includes("towed")) {
-            statusForRow = "towed";
-          } else {
-            // Unhandled 'what' value; skip row
-            results.skipped.push({
-              row: rowNumber,
-              reason: "Unhandled 'What Happen?' value",
-            });
-            continue;
-          }
+        const whatText = what === undefined || what === null ? "" : String(what).trim();
+        if (whatText.toLowerCase() !== "crushed") {
+          results.skipped.push({
+            row: rowNumber,
+            reason: whatText
+              ? `What Happen? is '${whatText}': only 'Crushed' rows are imported`
+              : "What Happen? is empty: only 'Crushed' rows are imported",
+          });
+          continue;
         }
+        const statusForRow = "scraped";
 
-        // VIN required
-        const vin = row.vin || row.VIN || row.VIN_NUMBER || row["VIN"];
-        if (!vin) {
+        // VIN required, in the 17-character VIN format used across the CRM
+        // (letters and digits, no I, O or Q).
+        const vin = row.vin ?? row.VIN ?? row.VIN_NUMBER;
+        if (vin === undefined || vin === null || String(vin).trim() === "") {
           results.skipped.push({ row: rowNumber, reason: "Missing VIN" });
           continue;
         }
 
         const normalizedVin = String(vin).trim().toUpperCase();
+        if (!VIN_FORMAT.test(normalizedVin)) {
+          results.skipped.push({
+            row: rowNumber,
+            reason: `Invalid VIN '${String(vin).trim()}': must be 17 letters/digits (no I, O or Q)`,
+          });
+          continue;
+        }
         if (existingSet.has(normalizedVin)) {
           results.skipped.push({ row: rowNumber, reason: "VIN exists" });
+          continue;
+        }
+        // The same VIN twice in the sheet: only the first row is added.
+        if (sheetVins.has(normalizedVin)) {
+          results.skipped.push({ row: rowNumber, reason: "Duplicate VIN in the sheet" });
           continue;
         }
 
@@ -2405,56 +2412,61 @@ const bulkUploadScraped = async (req, res) => {
           }
         }
 
-        const carDetails = {
-          year: row.Year || row.year || undefined,
-          make: row.Make || row.make || undefined,
-          model: row.Model || row.model || undefined,
-          trim: row.Trim || row.trim || undefined,
-          color: row.Color || row.color || undefined,
-          carDetailsUploadedBy: req.user?._id,
-        };
-
-        // Apply defaults for missing 'what'
-        if (statusForRow === "intake") {
-          carDetails.scrapYardName =
-            row["Scrap Yard"] || row.scrapYardName || "Autohub";
-          carDetails.scrapYardLocation =
-            row["Scrap Yard Location"] || row.scrapYardLocation || "New Jersey";
-        } else {
-          // If sheet provided explicit yard info, map it; otherwise leave undefined
-          if (row["Scrap Yard"] || row.scrapYardName)
-            carDetails.scrapYardName = row["Scrap Yard"] || row.scrapYardName;
-          if (row["Scrap Yard Location"] || row.scrapYardLocation)
-            carDetails.scrapYardLocation =
-              row["Scrap Yard Location"] || row.scrapYardLocation;
+        // Year: optional, but when given it must be a whole number.
+        const yearRaw = row.Year ?? row.year;
+        let year;
+        if (yearRaw !== undefined && yearRaw !== null && String(yearRaw).trim() !== "") {
+          const yearText = String(yearRaw).trim();
+          if (!/^\d{4}$/.test(yearText)) {
+            results.skipped.push({ row: rowNumber, reason: `Year '${yearText}' must be a 4-digit number` });
+            continue;
+          }
+          year = Number(yearText);
         }
 
-        const generatedAt = new Date();
-        const generatedAtStr = generatedAt.toLocaleString();
-        const transactionDateStr =
-          transaction && transaction.transactionDate
-            ? transaction.transactionDate.toLocaleString()
-            : null;
+        // Text columns: trimmed; blank = not given. Too long = row skipped.
+        const cell = (...keys) => {
+          for (const k of keys) {
+            const v = row[k];
+            if (v !== undefined && v !== null && String(v).trim() !== "") return String(v).trim();
+          }
+          return undefined;
+        };
+        const carDetails = {
+          year,
+          make: cell("Make", "make"),
+          model: cell("Model", "model"),
+          trim: cell("Trim", "trim"),
+          color: cell("Color", "color"),
+          // Yard / Location from the sheet ("Yard" / "Location" headers or the
+          // older "Scrap Yard" ones); blank = the defaults Autohub / New Jersey.
+          scrapYardName: cell("Yard", "Scrap Yard", "scrapYardName") || "Autohub",
+          scrapYardLocation: cell("Location", "Scrap Yard Location", "scrapYardLocation") || "New Jersey",
+          carDetailsUploadedBy: req.user?._id,
+        };
+        const tooLong = Object.keys(CAR_TEXT_LIMITS).find(
+          (k) => typeof carDetails[k] === "string" && carDetails[k].length > CAR_TEXT_LIMITS[k]
+        );
+        if (tooLong) {
+          results.skipped.push({
+            row: rowNumber,
+            reason: `${{ scrapYardName: "Yard", scrapYardLocation: "Location" }[tooLong] || CAR_TEXT_LABELS[tooLong] || tooLong} can be at most ${CAR_TEXT_LIMITS[tooLong]} characters`,
+          });
+          continue;
+        }
 
-        const data = {
-          carIntake,
-          transaction,
-          generatedAtStr,
-          transactionDateStr,
-          generatedBy: req.user
-            ? {
-              id: req.user._id,
-              name: req.user.first_name || req.user.name || "",
-            }
-            : null,
-          // Vehicle Purchase Amount = net to seller (carIntake.price.finalPrice),
-          // never transaction.netAmount (tax-deduction artifact) or grossAmount.
-          purchaseAmount: carIntake.price?.finalPrice ?? transaction?.amount ?? 0,
-          towingFee: readTowingFee(carIntake.price?.towingFee),
+        // The car record for this row. (A bad revert, bd513df, replaced this
+        // with printPaymentSlip's render block: every row then failed with
+        // "transaction is not defined" and the import saved nothing.)
+        const doc = {
+          vin: normalizedVin,
+          carDetails,
+          status: statusForRow,
+          scrapDate,
+          createdBy: req.user?._id,
         };
 
-        // Render HTML using Nunjucks template
-        return res.render("paymentSlip.njk", data);
+        // Only set scrapedBy when the status is 'scraped'
         if (statusForRow === "scraped") {
           doc.scrapedBy = req.user?._id;
         }
@@ -2464,7 +2476,18 @@ const bulkUploadScraped = async (req, res) => {
           doc.updatedAt = createdAt;
         }
 
+        // Check the record against the model first: insertMany (unordered)
+        // silently drops documents that fail validation, so a bad row would
+        // otherwise vanish without being reported.
+        const invalid = new CarIntake(doc).validateSync();
+        if (invalid) {
+          const first = Object.values(invalid.errors || {})[0];
+          results.failed.push({ row: rowNumber, reason: first?.message || invalid.message });
+          continue;
+        }
+
         toInsert.push({ data: doc, row: rowNumber });
+        sheetVins.add(normalizedVin);
       } catch (err) {
         console.error(`Error processing GONE row ${rowNumber}:`, err);
         results.failed.push({ row: rowNumber, reason: err.message });
@@ -2472,46 +2495,60 @@ const bulkUploadScraped = async (req, res) => {
     }
 
     if (toInsert.length > 0) {
-      try {
-        const inserted = await CarIntake.insertMany(
-          toInsert.map((t) => t.data),
-          { ordered: false }
-        );
-
-        inserted.forEach((d, idx) => {
-          const item = toInsert[idx];
-          results.successful.push({ row: item.row, vin: d.vin, id: d._id });
+      // Saved docs are matched to their row by VIN (unique within the sheet),
+      // never by position. Every queued row ends up in successful or failed.
+      const rowByVin = new Map(toInsert.map((t) => [t.data.vin, t.row]));
+      const addSaved = (docs) =>
+        (docs || []).forEach((d) => {
+          results.successful.push({ row: rowByVin.get(d.vin), vin: d.vin, id: d._id, status: d.status });
         });
+      let insertError = null;
+      try {
+        addSaved(await CarIntake.insertMany(toInsert.map((t) => t.data), { ordered: false }));
       } catch (err) {
+        insertError = err;
         if (err.name === "MongoBulkWriteError" && err.writeErrors) {
-          err.insertedDocs?.forEach((d, idx) => {
-            const item = toInsert[idx];
-            results.successful.push({ row: item.row, vin: d.vin, id: d._id });
-          });
-          err.writeErrors.forEach((we) => {
-            const item = toInsert[we.index];
-            results.failed.push({
-              row: item.row,
-              reason: we.errmsg || we.err?.message,
-            });
-          });
+          addSaved(err.insertedDocs);
         } else {
           console.error("Bulk insert GONE error:", err);
-          toInsert.forEach((it) =>
-            results.failed.push({ row: it.row, reason: err.message })
-          );
         }
       }
+      const savedVins = new Set(results.successful.map((s) => s.vin));
+      toInsert.forEach((t) => {
+        if (savedVins.has(t.data.vin)) return;
+        const we = insertError?.writeErrors?.find((w) => w.err?.op?.vin === t.data.vin);
+        results.failed.push({
+          row: t.row,
+          reason: we?.errmsg || we?.err?.errmsg || insertError?.message || "Not saved",
+        });
+      });
+    }
+
+    // Cars added per status: scraped (Crushed), sold, towed, intake.
+    const byStatus = {};
+    results.successful.forEach((s) => {
+      byStatus[s.status] = (byStatus[s.status] || 0) + 1;
+    });
+    const summary = {
+      total: data.length,
+      successful: results.successful.length,
+      failed: results.failed.length,
+      skipped: results.skipped.length,
+      byStatus,
+    };
+
+    // Nothing added: an error (with the per-row reasons), never "completed".
+    if (summary.successful === 0) {
+      const parts = [];
+      if (summary.skipped) parts.push(`${summary.skipped} skipped`);
+      if (summary.failed) parts.push(`${summary.failed} failed`);
+      const msg = `No cars were added${parts.length ? ` (${parts.join(", ")})` : ""}. See the row details below.`;
+      return res.status(400).json({ error: msg, message: msg, summary, results });
     }
 
     res.status(200).json({
       message: "Bulk scraped upload completed",
-      summary: {
-        total: data.length,
-        successful: results.successful.length,
-        failed: results.failed.length,
-        skipped: results.skipped.length,
-      },
+      summary,
       results,
     });
   } catch (error) {

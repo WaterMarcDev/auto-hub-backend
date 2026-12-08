@@ -117,16 +117,15 @@ async function processBatch() {
     // Map vin details
     const mapped = mapVinToCarDetails(vin, vinDetails);
 
-    // Merge into existing carDetails without overwriting non-empty values
+    // Merge into existing carDetails: decoded values only fill fields that
+    // are empty. Every field already saved is kept, including ones the
+    // decoder does not know (yard, location, keys, uploaded by, ...); before,
+    // carDetails was replaced by the decoded fields only and those were lost.
     const existingDetails = doc.carDetails || {};
-    const merged = { ...mapped };
+    const isEmpty = (v) => v === undefined || v === null || v === "";
+    const merged = { ...existingDetails };
     Object.keys(mapped).forEach((key) => {
-      if (
-        existingDetails[key] !== undefined &&
-        existingDetails[key] !== null &&
-        existingDetails[key] !== ""
-      )
-        merged[key] = existingDetails[key];
+      if (isEmpty(existingDetails[key]) && !isEmpty(mapped[key])) merged[key] = mapped[key];
     });
 
     // Prepare update
