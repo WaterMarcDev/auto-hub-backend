@@ -980,8 +980,21 @@ const getCarIntake = async (req, res) => {
     // Get related transaction
     const transaction = await Transaction.findOne({ carIntake: carIntake._id });
 
+    // Intake By: intakes started from the VIN lookup were saved without a
+    // creator. For those, show the staff member who uploaded the car details
+    // (read only; nothing is written here).
+    const body = carIntake.toJSON();
+    const uploadedBy = body.carDetails?.carDetailsUploadedBy;
+    if (!body.createdBy && uploadedBy) {
+      const User = require("../models/User.model");
+      const user = await User.findById(uploadedBy)
+        .select("first_name last_name email")
+        .lean();
+      if (user) body.createdBy = user;
+    }
+
     res.json({
-      carIntake,
+      carIntake: body,
       transaction,
     });
   } catch (error) {
