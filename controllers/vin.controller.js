@@ -158,21 +158,30 @@ const getVinDetails = async (req, res) => {
     let carIntake = await CarIntake.findOne({ vin: vinNumber });
 
     if (carIntake) {
-      // Merge mapped VIN data into carIntake.carDetails without overwriting existing non-empty values
-      const existingDetails = carIntake.carDetails || {};
-      const merged = { ...mappedFromVin };
+      // Merge mapped VIN data into carIntake.carDetails without overwriting
+      // existing non-empty values. Every field already saved is kept,
+      // including ones the decoder does not know (uploaded by, yard, keys,
+      // ...); before, carDetails was rebuilt from the decoded fields only and
+      // those were lost. A plain copy is read, because the document's own
+      // carDetails changes once it is reassigned below.
+      const existingDetails = { ...(carIntake.toObject().carDetails || {}) };
+      const isEmpty = (v) => v === undefined || v === null || v === "";
+      const merged = { ...existingDetails };
       Object.keys(mappedFromVin).forEach((key) => {
-        if (
-          existingDetails[key] !== undefined &&
-          existingDetails[key] !== null &&
-          existingDetails[key] !== ""
-        ) {
-          merged[key] = existingDetails[key];
+        if (isEmpty(existingDetails[key]) && !isEmpty(mappedFromVin[key])) {
+          merged[key] = mappedFromVin[key];
         }
       });
 
       carIntake.carDetails = merged;
       carIntake.vinDetails = vinDetails;
+      // Intake By: an intake saved without its creator gets the staff member
+      // who uploaded its car details, else the one fetching the VIN now. An
+      // existing creator is never changed.
+      if (!carIntake.createdBy) {
+        carIntake.createdBy =
+          existingDetails.carDetailsUploadedBy || req.user?._id;
+      }
       // Ensure top-level vin is set on the document as well
       carIntake.vin = vinNumber;
       // If this record is still in intake state, move to vin-fetched and save
@@ -198,6 +207,9 @@ const getVinDetails = async (req, res) => {
         vinDetails,
         carDetails: mappedFromVin,
         status: "vin-fetched",
+        // Staff member who started this intake ("Intake By" on Intake
+        // Details). It was not saved here before, so it showed N/A.
+        createdBy: req.user?._id,
       });
 
       carIntake = await CarIntake.findById(carIntake._id)
