@@ -5,6 +5,7 @@ const Transaction = require("../models/Transaction.model");
 const Invoice = require("../models/Invoice.model");
 const fs = require("fs");
 const path = require("path");
+const { resolveTimeZone } = require("../utils/invoiceTime");
 const { weightDecimalsError, weightLimitError } = require("../utils/vehicleWeight");
 
 // Sale note limit (mirrored on the sell form, Element/Hub.jsx).
@@ -386,6 +387,8 @@ const printInvoice = async (req, res) => {
       transaction: invoiceDoc.transaction || history.transactionId,
       elementSell: history,
       generatedAt: new Date(),
+      // Times printed in the CRM user's zone (same as the Element Hub list).
+      timeZone: resolveTimeZone(req.query.tz),
       generatedBy: req.user
         ? { id: req.user._id, name: req.user.first_name || req.user.name || "" }
         : null,

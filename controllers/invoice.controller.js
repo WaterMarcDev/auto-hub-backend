@@ -4,6 +4,7 @@ const CheckIn = require("../models/CheckIn.model");
 const EntryFee = require("../models/EntryFee.model");
 const path = require("path");
 const fs = require("fs");
+const { resolveTimeZone } = require("../utils/invoiceTime");
 
 const printInvoice = async (req, res) => {
   try {
@@ -79,6 +80,7 @@ const printInvoice = async (req, res) => {
       invoicePadded,
       generatedAt: new Date(),
       logoSrc: logoDataUri || "/assets/logo-sm1.png",
+      timeZone: resolveTimeZone(req.query.tz),
       adjustedEntryFee: (await EntryFee.findOne().sort({ createdAt: -1 }))?.entryFee || 2.0,
     });
   } catch (err) {

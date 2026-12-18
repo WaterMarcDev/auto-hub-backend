@@ -6,9 +6,13 @@ const { getCurrentEntryFee } = require("./entryFee.controller");
 const { containsRegex, personSearchClauses } = require("../utils/searchRegex");
 const fs = require("fs");
 const path = require("path");
+const { resolveTimeZone } = require("../utils/invoiceTime");
 
 // People entering with the customer, at most.
 const MAX_EXTRA_PERSONS = 20;
+// Full Name of each extra person (the model keeps 100 so older check-ins
+// with longer names can still be saved, e.g. at checkout).
+const PERSON_NAME_MAX = 50;
 
 // Error message for the persons' details, or null when they are valid.
 // Returns { error } or { persons } (cleaned).
@@ -30,7 +34,7 @@ function checkPersons(numberOfPersons, persons) {
     const digits = String(p.mobileNo || "").replace(/\D/g, "");
     const signature = typeof p.signature === "string" ? p.signature.trim() : "";
     if (!fullName) return { error: `Person ${i + 1}: Full Name is required` };
-    if (fullName.length > 100) return { error: `Person ${i + 1}: Full Name can be at most 100 characters` };
+    if (fullName.length > PERSON_NAME_MAX) return { error: `Person ${i + 1}: Full Name can be at most ${PERSON_NAME_MAX} characters` };
     if (digits.length !== 10) return { error: `Person ${i + 1}: Mobile No. must be a 10-digit US number` };
     if (!signature) return { error: `Person ${i + 1}: Signature is required` };
     cleaned.push({
@@ -400,6 +404,8 @@ exports.printInvoice = async (req, res) => {
         ? { id: req.user._id, name: req.user.first_name || req.user.name || "" }
         : null,
       logoSrc: logoDataUri || "/assets/logo-sm1.png",
+      // Times printed in the CRM user's zone (same as the check-in lists).
+      timeZone: resolveTimeZone(req.query.tz),
     };
 
     // Mark invoice as printed. Only this flag is written: a full
