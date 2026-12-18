@@ -142,6 +142,9 @@ const njEnv = nunjucks.configure(path.join(__dirname, "views"), {
 });
 app.set("view engine", "njk");
 
+// Invoice dates / times in the viewer's time zone (utils/invoiceTime.js).
+require("./utils/invoiceTime").registerDateFilters(njEnv);
+
 // Nunjucks filter to format dates in US format (attach to same env)
 njEnv.addFilter("usDate", function (dateVal, fallback = "-") {
   try {

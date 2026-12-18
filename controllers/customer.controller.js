@@ -389,6 +389,9 @@ const getAllCustomers = async (req, res) => {
         select: CUSTOMER_CAR_FIELDS,
         options: { sort: { createdAt: -1 } },
       })
+      // Newest first, so a new customer / waiver shows at the top of page 1.
+      // _id follows creation order and is always indexed (safe on Azure too).
+      .sort({ _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean();
