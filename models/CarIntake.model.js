@@ -189,6 +189,9 @@ const carIntakeSchema = new mongoose.Schema(
         physicalPaper: String,
         titleCertificate: String,
       },
+      // Seller signature drawn during the intake (image URL). It was sent by
+      // the Car Intake form but not in the schema, so it was never saved.
+      sellerSignature: { type: String, trim: true },
       kycDescription: { type: String, trim: true },
       kycUploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     },

@@ -278,12 +278,13 @@ exports.saveJunkCarLead = async (req, res) => {
 
         if (!leadId) {
             const fromCrm = req.body?.source?.toString().trim().toLowerCase() === "offline";
-            // The CRM "Add Junk Car" form: Name optional (at most 15
+            // The CRM "Add Junk Car" form: Name required (at most 15
             // characters); VIN optional, but when given it must be a real
             // VIN that decodes to a vehicle (same check as Car Intake);
             // a name, phone or email is still needed (checked below).
             if (fromCrm) {
                 const bad = (text) => res.status(400).json({ success: false, message: text });
+                if (!hasValue(values.name)) return bad("Name is required");
                 if (hasValue(values.name) && values.name.length > JUNK_CAR_CRM_LIMITS.name) {
                     return bad(`Name can be at most ${JUNK_CAR_CRM_LIMITS.name} characters`);
                 }
