@@ -1,5 +1,5 @@
 const jwt = require("jsonwebtoken");
-const { validationResult } = require("express-validator");
+const { body, validationResult } = require("express-validator");
 const User = require("../models/User.model");
 const logger = require("../utils/authLogger");
 const { cleanName, userNameError, validationMessage } = require("../utils/userName");
@@ -92,8 +92,19 @@ const login = async (req, res) => {
 
     const { email, password, rememberMe } = req.body;
 
-    // Check if user exists
-    const user = await User.findOne({ email });
+    // Check if user exists. The email is matched as typed (trimmed,
+    // lowercased), the way User Management saves it.
+    let user = await User.findOne({ email });
+    if (!user) {
+      // Older accounts (made through /auth/register) were saved in
+      // normalizeEmail() form, e.g. staffsh@gmail.com for staff.sh@gmail.com.
+      // Try that form too so those users can still log in.
+      const legacy = { body: { email } };
+      await body("email").normalizeEmail().run(legacy);
+      if (legacy.body.email && legacy.body.email !== email) {
+        user = await User.findOne({ email: legacy.body.email });
+      }
+    }
     if (!user) {
       return res.status(400).json({ error: "Invalid credentials" });
     }
