@@ -252,13 +252,14 @@ exports.savePartRequestLead = async (req, res) => {
 
         if (!leadId) {
             // Staff using the CRM "Add Part Request" form (logged in, source
-            // "Offline"): Part Name is required; Name, phone and email are each
-            // optional but at least one is needed to reach the customer; Name
-            // at most 15 characters; Condition is one of the form's choices.
+            // "Offline"): Part Name and Name are required (Name at most 15
+            // characters); phone and email are optional; Condition is one of
+            // the form's choices.
             const fromCrm = Boolean(req.user) && values.source === "Offline";
             if (fromCrm) {
                 const bad = (text) => res.status(400).json({ success: false, message: text });
                 if (!hasValue(values.partName)) return bad("Part name is required");
+                if (!hasValue(values.name)) return bad("Name is required");
                 if (hasValue(values.name) && values.name.length > CRM_NAME_LENGTH) {
                     return bad(`Name can be at most ${CRM_NAME_LENGTH} characters`);
                 }
